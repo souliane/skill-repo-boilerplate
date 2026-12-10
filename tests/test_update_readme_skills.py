@@ -9,7 +9,7 @@ matches markdownlint's ``compact`` style (MD060).
 
 import shutil
 import subprocess
-from pathlib import Path
+lazy from pathlib import Path
 
 import update_readme_skills as urs
 
