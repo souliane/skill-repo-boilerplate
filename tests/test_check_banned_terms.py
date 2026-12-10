@@ -40,6 +40,17 @@ def offending(tmp_path: Path) -> Path:
     return path
 
 
+class TestVarFlag:
+    def test_another_variable_name_is_read(self, tmp_path: Path, offending: Path) -> None:
+        other = tmp_path / "other.env"
+        other.write_text(f'OTHER_TERMS="{BANNED}"\n', encoding="utf-8")
+        assert run("--config", str(other), "--var", "OTHER_TERMS", str(offending)).returncode == 1
+        assert run("--config", str(other), str(offending)).returncode == 0
+
+    def test_an_invalid_variable_name_fails_loud(self, config: Path, offending: Path) -> None:
+        assert run("--config", str(config), "--var", "BAD-NAME", str(offending)).returncode == 2
+
+
 class TestConfigFlagIsHonoured:
     def test_banned_term_under_explicit_config_fails(self, config: Path, offending: Path) -> None:
         assert run("--config", str(config), str(offending)).returncode == 1
