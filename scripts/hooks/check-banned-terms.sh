@@ -5,8 +5,8 @@
 #
 # Reads the variable named by --var (default: BANNED_TERMS; comma-separated,
 # case-insensitive terms) from the config file named by --config (default:
-# ~/.banned-terms). The config is a sourced env
-# file, so an optional `export ` prefix is tolerated. Keeping the term list in
+# ~/.banned-terms). The config is a sourced env file, so an optional `export `
+# prefix is tolerated. Keeping the term list in
 # a machine-local file (never in the repo) is what lets this generic hook ship
 # in a public boilerplate without leaking the terms it enforces.
 #
@@ -71,7 +71,7 @@ fi
 # Extract the $VAR value (comma-separated).
 # `|| true` so a no-match grep does not abort under `set -o pipefail`/`set -e`
 # when the config exists but defines no banned terms.
-TERMS=$(grep -E "^(export[[:space:]]+)?${VAR}=" "$CONFIG" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d '"' | tr -d "'" || true)
+TERMS=$(grep -E "^(export[[:space:]]+)?${VAR}=" "$CONFIG" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d '"'"'\r" || true)
 [ -n "$TERMS" ] || exit 0
 
 # Build grep pattern: word-boundary match for each term.
