@@ -10,6 +10,8 @@ shortcut of adding the hook to prek's SKIP list.
 import re
 from pathlib import Path
 
+from tests._hook_blocks import hook_block
+
 ROOT = Path(__file__).resolve().parent.parent
 PRE_COMMIT = ROOT / ".pre-commit-config.yaml"
 HOOK = ROOT / "scripts" / "hooks" / "check-banned-terms.sh"
@@ -20,12 +22,12 @@ PREK_ACTION = "j178/prek-action"
 def config_path_the_hook_reads() -> str:
     """The config path the banned-terms hook reads, spelled as the workflow must write it.
 
-    The hook entry names no ``--config``, so a scaffolded repo inherits the script's own
-    default; a consuming repo that does name one must have CI follow it there.
+    The hook names no ``--config``, so a scaffolded repo inherits the script's own default; a
+    repo that does name one, inline in ``entry`` or in ``args``, must have CI follow it there.
     """
-    entry = re.search(r"check-banned-terms\.sh\s+--config[= ](\S+)", PRE_COMMIT.read_text(encoding="utf-8"))
-    if entry:
-        return entry.group(1).replace("~", "$HOME", 1)
+    named = re.search(r"--config(?:=|,?\s+)([^\s,\]]+)", hook_block(PRE_COMMIT, "banned-terms"))
+    if named:
+        return named.group(1).replace("~", "$HOME", 1)
     default = re.search(r'^CONFIG="([^"]+)"', HOOK.read_text(encoding="utf-8"), re.MULTILINE)
     assert default, "the hook no longer declares a default CONFIG; re-point this test at the new wiring"
     return default.group(1).replace("${HOME}", "$HOME", 1)

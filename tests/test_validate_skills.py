@@ -1,7 +1,7 @@
-from pathlib import Path
+lazy from pathlib import Path
 
-import pytest
 import validate_skills
+lazy import pytest
 
 VALID = "---\nname: my-skill\ndescription: Does a thing.\nmetadata:\n  version: 0.0.1\n---\nBody.\n"
 

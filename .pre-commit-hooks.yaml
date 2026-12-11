@@ -6,11 +6,14 @@
 #     hooks:
 #       - id: update-readme-skills
 #       - id: bump-pyproject-deps-from-lock-file
+#       - id: banned-terms
+#         args: [--config, ~/.banned-terms]  # add --var NAME for another variable
 #
-# Both entries are `language: script`: the scripts carry a `uv run --script`
+# All entries are `language: script`. The Python ones carry a `uv run --script`
 # shebang with inline dependency metadata, so uv resolves their deps and no
-# packaging layer is needed. pre-commit and prek run hooks from the consuming
-# repo's root, which is the tree the scripts read and rewrite.
+# packaging layer is needed; banned-terms is plain bash. pre-commit and prek
+# run hooks from the consuming repo's root, which is the tree the scripts read
+# and rewrite.
 
 - id: update-readme-skills
   name: Update README skills catalogue
@@ -28,3 +31,10 @@
   files: ^(pyproject\.toml|uv\.lock)$
   pass_filenames: false
   stages: [manual]
+
+- id: banned-terms
+  name: banned-terms
+  description: Fail when a staged text file contains a term from a machine-local list (see the script header).
+  entry: scripts/hooks/check-banned-terms.sh
+  language: script
+  types: [text]

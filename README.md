@@ -61,6 +61,7 @@ their own copy:
 | --- | --- | --- |
 | `update-readme-skills` | Regenerates the README skills table from `SKILL.md` frontmatter | pre-commit |
 | `bump-pyproject-deps-from-lock-file` | Raises every dependency floor in `pyproject.toml` to the version `uv.lock` resolved | manual |
+| `banned-terms` | Fails when a text file contains a term from a list kept outside the repo (`--config PATH`, default `~/.banned-terms`; `--var NAME`, default `BANNED_TERMS`). A missing config file fails the hook (exit 2) | pre-commit |
 
 Consume them by SHA:
 
@@ -71,6 +72,8 @@ Consume them by SHA:
       - id: update-readme-skills
       - id: bump-pyproject-deps-from-lock-file
         stages: [manual]
+      - id: banned-terms
+        args: [--config, ~/.banned-terms]
 ```
 
 Run the manual one on demand:
