@@ -110,17 +110,21 @@ repos:
         language: pygrep
         entry: 'sys\.argv'
         files: '(^|/)scripts/[^_][^/]*\.py$'
-      # Point --config at wherever this repo keeps its banned list, e.g.
-      # `--config ~/.my-project`. Omitted here so the script's own default
-      # (~/.banned-terms) applies: the gate FAILS LOUD on a missing config, so
-      # naming a path that does not exist would break every commit in a freshly
-      # scaffolded repo.
+      # The same definitions as the published hooks in .pre-commit-hooks.yaml
+      # (tests/test_published_hooks.py keeps them equal). The list is read from
+      # $DENYLIST_PATH or ~/.denylist.tsv; with neither, the hooks pass.
       - id: banned-terms
         name: banned-terms
+        entry: scripts/check_denylist.py
         language: script
-        entry: scripts/hooks/check-banned-terms.sh
-        types: [text]
-        exclude: ^(\.pre-commit-config\.yaml$|scripts/hooks/)
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: banned-terms-message
+        name: banned-terms (commit message)
+        entry: scripts/check_denylist.py --message
+        language: script
+        stages: [commit-msg]
 
   # Phase 7 - Project-specific
   - repo: local
