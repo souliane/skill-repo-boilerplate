@@ -23,8 +23,9 @@ What is scanned:
 - with ``--ci``, the commits since the run's base: the event's base commit when it exists, else where HEAD left the
     default branch, else HEAD's parent; never the whole history. ``.github/actions/denylist-scan`` runs this mode.
 
-Diffs are read with ``--text --no-textconv`` as bytes and split on newlines only, so repository attributes, carriage
-returns, form feeds and non-UTF-8 content cannot hide text. A commit without a parent is compared with the empty tree.
+Diffs are read with ``--text --no-textconv`` as bytes and split on newlines only; each line is matched whole and in
+each of its pieces split at any other line break, so repository attributes, carriage returns, form feeds and non-UTF-8
+content cannot hide text from plain or anchored rules. A commit without a parent is compared with the empty tree.
 
 Exit codes: 0 nothing found (or no list where none is required), 1 findings, 2 the check could not run (an invalid
 list, a required list missing, a shallow checkout in CI, or a git or gh failure).
@@ -115,12 +116,17 @@ def parse(text: str) -> tuple[Rule, ...]:
     return tuple(Rule(rule.category, rule.pattern, tuple(exceptions.get(rule.category, ()))) for rule in rules)
 
 
+def _pieces(text: str) -> list[str]:
+    return [text, *text.splitlines()]
+
+
 def scan(texts: Iterable[tuple[str, str]], rules: Sequence[Rule]) -> list[Finding]:
     found: dict[Finding, None] = {}
     for where, text in texts:
-        for rule in rules:
-            if rule.finds(text):
-                found[Finding(where, rule.category)] = None
+        for piece in _pieces(text):
+            for rule in rules:
+                if rule.finds(piece):
+                    found[Finding(where, rule.category)] = None
     return list(found)
 
 
@@ -300,7 +306,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.store:
             return store(args.store, args.repo)
         return _report(scan(_texts(args), load_list(configured)))
-    except (ListError, RunError, subprocess.CalledProcessError) as exc:
+    except (ListError, RunError, subprocess.CalledProcessError, OSError, UnicodeDecodeError) as exc:
         print(f"deny-list: {exc}", file=sys.stderr)
         return 2
 

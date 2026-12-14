@@ -101,6 +101,18 @@ class TestStaged:
         stage(repo, "notes.md", f"clean{separator}{TERM}\n")
         assert hook.main([]) == 1
 
+    def test_anchored_rules_match_crlf_lines_and_pieces(
+        self, repo: Path, tmp_path: Path, env: pytest.MonkeyPatch
+    ) -> None:
+        anchored = tmp_path / "anchored.tsv"
+        anchored.write_text(f"client\ttest fixture\t^{TERM}$\n", encoding="utf-8")
+        env.setenv(hook.PATH_SETTING, str(anchored))
+        stage(repo, "crlf.md", f"{TERM}\r\n")
+        assert hook.main([]) == 1
+        git(repo, "reset", "-q")
+        stage(repo, "piece.md", f"clean\r{TERM}\n")
+        assert hook.main([]) == 1
+
     def test_a_fake_header_after_a_form_feed_does_not_reset_the_path(self, repo: Path) -> None:
         stage(repo, "notes.md", f"x\x0cdiff --git a b\n{TERM}\n")
         assert hook.main([]) == 1
@@ -182,6 +194,9 @@ class TestMessage:
         scissors = "# ------------------------ >8 ------------------------"
         message.write_text(f"subject\n{scissors}\n-removed {TERM}\n", encoding="utf-8")
         assert hook.main(["--message", str(message)]) == 0
+
+    def test_a_missing_message_file_is_an_error_not_a_crash(self, tmp_path: Path) -> None:
+        assert hook.main(["--message", str(tmp_path / "absent")]) == 2
 
     def test_comment_lines_are_ignored(self, tmp_path: Path) -> None:
         message = tmp_path / "COMMIT_EDITMSG"
