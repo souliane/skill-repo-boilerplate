@@ -23,7 +23,11 @@ What is scanned:
 - with ``--ci``, the commits since the run's base: the event's base commit when it exists, else where HEAD left the
     default branch, else HEAD's parent; never the whole history. ``.github/actions/denylist-scan`` runs this mode.
 
-Diffs are read with ``--text --no-textconv``, so repository attributes cannot hide content as binary or rewrite it.
+Diffs are read with ``--text --no-textconv`` as bytes and split on newlines only, so repository attributes, carriage
+returns, form feeds and non-UTF-8 content cannot hide text. A commit without a parent is compared with the empty tree.
+
+Exit codes: 0 nothing found (or no list where none is required), 1 findings, 2 the check could not run (an invalid
+list, a required list missing, a shallow checkout in CI, or a git or gh failure).
 
 ``--store LIST [--repo OWNER/NAME ...]`` validates a list and stores it as the ``DENYLIST`` secret with ``gh``.
 """
@@ -47,10 +51,15 @@ HEADER_PREFIX = "category\t"
 EXCEPTION_PREFIX = "!"
 _FIELDS = 3
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_SCISSORS = "# ------------------------ >8 ------------------------"
 _DIFF = ("diff", "--no-ext-diff", "--no-color", "--text", "--no-textconv", "-U0")
 
 
 class ListError(ValueError):
+    pass
+
+
+class RunError(RuntimeError):
     pass
 
 
@@ -115,15 +124,30 @@ def scan(texts: Iterable[tuple[str, str]], rules: Sequence[Rule]) -> list[Findin
     return list(found)
 
 
+def _decode(data: bytes) -> str:
+    return data.decode("utf-8", "surrogateescape")
+
+
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+    probe = subprocess.run(["git", *args], capture_output=True, check=False)
+    if probe.returncode != 0:
+        message = f"git {args[0]} failed: {_decode(probe.stderr).strip()}"
+        raise RunError(message)
+    return _decode(probe.stdout)
+
+
+def _git_output(*args: str) -> str | None:
+    try:
+        return git(*args).strip()
+    except RunError:
+        return None
 
 
 def added_lines(diff: str, label: str = "") -> Iterator[tuple[str, str]]:
     path = ""
     line = 0
     in_header = False
-    for raw in diff.splitlines():
+    for raw in diff.split("\n"):
         if raw.startswith("diff --git "):
             in_header, path = True, ""
         elif in_header and raw.startswith("+++ "):
@@ -141,7 +165,7 @@ def path_names(names: str, label: str = "") -> Iterator[tuple[str, str]]:
 
 
 def message_lines(label: str, message: str) -> Iterator[tuple[str, str]]:
-    for number, line in enumerate(message.splitlines(), 1):
+    for number, line in enumerate(message.split("\n"), 1):
         yield f"{label} message:{number}", line
 
 
@@ -151,32 +175,41 @@ def staged_texts() -> Iterator[tuple[str, str]]:
 
 
 def message_file_texts(path: Path) -> Iterator[tuple[str, str]]:
-    kept = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("#"))
-    yield from message_lines("commit", kept)
+    kept: list[str] = []
+    for line in _decode(path.read_bytes()).split("\n"):
+        if line.startswith(_SCISSORS):
+            break
+        if not line.startswith("#"):
+            kept.append(line)
+    yield from message_lines("commit", "\n".join(kept))
 
 
-def range_texts(base: str, head: str) -> Iterator[tuple[str, str]]:
-    start = git("merge-base", base, head).strip()
-    for sha in git("rev-list", "--reverse", f"{start}..{head}").split():
+def _parent_of(sha: str) -> str:
+    parents = git("rev-list", "--parents", "--max-count=1", sha).split()
+    return parents[1] if len(parents) > 1 else git("hash-object", "-t", "tree", os.devnull).strip()
+
+
+def range_texts(base: str | None, head: str) -> Iterator[tuple[str, str]]:
+    commits = [f"{base}..{head}"] if base else ["--max-count=1", head]
+    for sha in git("rev-list", "--reverse", *commits).split():
         label = f"commit {sha[:12]}"
-        yield from added_lines(git(*_DIFF, f"{sha}^", sha), f"{label} ")
-        yield from path_names(git("diff", "--name-only", "-z", "--diff-filter=ACMR", f"{sha}^", sha), f"{label} ")
+        parent = _parent_of(sha)
+        yield from added_lines(git(*_DIFF, parent, sha), f"{label} ")
+        yield from path_names(git("diff", "--name-only", "-z", "--diff-filter=ACMR", parent, sha), f"{label} ")
         yield from message_lines(label, git("log", "-1", "--format=%B", sha))
 
 
-def _git_output(*args: str) -> str | None:
-    probe = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
-    return probe.stdout.strip() if probe.returncode == 0 else None
-
-
-def ci_base(event_base: str, default_branch: str) -> str:
+def ci_base(event_base: str, default_branch: str) -> str | None:
+    if _git_output("rev-parse", "--is-shallow-repository") == "true":
+        message = "the checkout is shallow, so the range cannot be read; check out with fetch-depth: 0"
+        raise RunError(message)
     if event_base.strip("0") and _git_output("cat-file", "-e", f"{event_base}^{{commit}}") is not None:
         return event_base
-    head = _git_output("rev-parse", "HEAD") or "HEAD"
+    head = _git_output("rev-parse", "HEAD")
     fork_point = _git_output("merge-base", f"origin/{default_branch}", "HEAD") if default_branch else None
     if fork_point and fork_point != head:
         return fork_point
-    return _git_output("rev-parse", "HEAD~1") or head
+    return _git_output("rev-parse", "--verify", "--quiet", "HEAD~1")
 
 
 def _repository_roots() -> list[Path]:
@@ -230,7 +263,7 @@ def _without_list(args: argparse.Namespace) -> int:
         return 0
     if args.ci or args.require_list:
         print(f"deny-list: no list, and this run requires one ({PATH_SETTING} is unset)", file=sys.stderr)
-        return 1
+        return 2
     print(f"deny-list: no list ({PATH_SETTING} is unset and {DEFAULT_PATH} is absent), nothing checked")
     return 0
 
@@ -266,11 +299,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.store:
             return store(args.store, args.repo)
-        rules = load_list(configured)
-    except ListError as exc:
+        return _report(scan(_texts(args), load_list(configured)))
+    except (ListError, RunError, subprocess.CalledProcessError) as exc:
         print(f"deny-list: {exc}", file=sys.stderr)
         return 2
-    return _report(scan(_texts(args), rules))
 
 
 if __name__ == "__main__":

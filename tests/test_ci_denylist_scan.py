@@ -20,6 +20,7 @@ def test_the_checkout_keeps_history_for_the_base() -> None:
 def test_the_action_runs_the_checker_in_ci_mode() -> None:
     assert 'scripts/check_denylist.py" --ci' in ACTION
     assert "DENYLIST_EVENT_BASE" in ACTION
+    assert (ROOT / ".github" / "actions" / "denylist-scan" / "../../../scripts/check_denylist.py").resolve().is_file()
     assert "DENYLIST_DEFAULT_BRANCH" in ACTION
 
 
