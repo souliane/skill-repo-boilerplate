@@ -113,6 +113,13 @@ class TestStaged:
         stage(repo, "piece.md", f"clean\r{TERM}\n")
         assert hook.main([]) == 1
 
+    def test_anchored_exceptions_apply_to_crlf_lines(self, repo: Path, tmp_path: Path, env: pytest.MonkeyPatch) -> None:
+        excused = tmp_path / "excused.tsv"
+        excused.write_text(f"client\ttest fixture\t{TERM}\n!client\ttest fixture\t^ok {TERM}$\n", encoding="utf-8")
+        env.setenv(hook.PATH_SETTING, str(excused))
+        stage(repo, "crlf.md", f"ok {TERM}\r\n")
+        assert hook.main([]) == 0
+
     def test_a_fake_header_after_a_form_feed_does_not_reset_the_path(self, repo: Path) -> None:
         stage(repo, "notes.md", f"x\x0cdiff --git a b\n{TERM}\n")
         assert hook.main([]) == 1
@@ -194,6 +201,13 @@ class TestMessage:
         scissors = "# ------------------------ >8 ------------------------"
         message.write_text(f"subject\n{scissors}\n-removed {TERM}\n", encoding="utf-8")
         assert hook.main(["--message", str(message)]) == 0
+
+    @pytest.mark.usefixtures("repo")
+    def test_a_list_that_is_not_utf8_is_an_error_not_a_crash(self, tmp_path: Path, env: pytest.MonkeyPatch) -> None:
+        broken = tmp_path / "broken.tsv"
+        broken.write_bytes(b"client\ttest fixture\t\xff\n")
+        env.setenv(hook.PATH_SETTING, str(broken))
+        assert hook.main([]) == 2
 
     def test_a_missing_message_file_is_an_error_not_a_crash(self, tmp_path: Path) -> None:
         assert hook.main(["--message", str(tmp_path / "absent")]) == 2
