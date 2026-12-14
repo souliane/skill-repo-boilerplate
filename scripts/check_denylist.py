@@ -17,9 +17,11 @@ matched text or the rule.
 What is scanned:
 
 - by default, the staged added lines and path names (pre-commit);
-- under ``prek run --from-ref BASE --to-ref HEAD`` (or ``--range BASE HEAD``), the added lines, path names and commit
-  messages of that range (CI);
+- under ``prek run --from-ref BASE --to-ref HEAD`` (or ``--range BASE HEAD``), each commit of that range on its own,
+    so text added and removed again inside the range is still found: its added lines, path names and message (CI);
 - with ``--message FILE``, a commit message file (commit-msg).
+
+Diffs are read with ``--text --no-textconv``, so repository attributes cannot hide content as binary or rewrite it.
 
 ``--store LIST [--repo OWNER/NAME ...]`` validates a list and stores it as the ``DENYLIST`` secret with ``gh``.
 """
@@ -43,6 +45,7 @@ HEADER_PREFIX = "category\t"
 EXCEPTION_PREFIX = "!"
 _FIELDS = 3
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_DIFF = ("diff", "--no-ext-diff", "--no-color", "--text", "--no-textconv", "-U0")
 
 
 class ListError(ValueError):
@@ -114,22 +117,25 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
-def added_lines(diff: str) -> Iterator[tuple[str, str]]:
+def added_lines(diff: str, label: str = "") -> Iterator[tuple[str, str]]:
     path = ""
     line = 0
+    in_header = False
     for raw in diff.splitlines():
-        if raw.startswith("+++ "):
+        if raw.startswith("diff --git "):
+            in_header, path = True, ""
+        elif in_header and raw.startswith("+++ "):
             path = raw[4:].removeprefix("b/")
         elif hunk := _HUNK.match(raw):
-            line = int(hunk[1])
-        elif raw.startswith("+") and path:
-            yield f"{path}:{line}", raw[1:]
+            in_header, line = False, int(hunk[1])
+        elif not in_header and raw.startswith("+") and path:
+            yield f"{label}{path}:{line}", raw[1:]
             line += 1
 
 
-def path_names(names: str) -> Iterator[tuple[str, str]]:
+def path_names(names: str, label: str = "") -> Iterator[tuple[str, str]]:
     for name in filter(None, names.split("\0")):
-        yield f"{name} (path)", name
+        yield f"{label}{name} (path)", name
 
 
 def message_lines(label: str, message: str) -> Iterator[tuple[str, str]]:
@@ -138,7 +144,7 @@ def message_lines(label: str, message: str) -> Iterator[tuple[str, str]]:
 
 
 def staged_texts() -> Iterator[tuple[str, str]]:
-    yield from added_lines(git("diff", "--no-ext-diff", "--no-color", "--cached", "-U0"))
+    yield from added_lines(git(*_DIFF, "--cached"))
     yield from path_names(git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"))
 
 
@@ -149,11 +155,11 @@ def message_file_texts(path: Path) -> Iterator[tuple[str, str]]:
 
 def range_texts(base: str, head: str) -> Iterator[tuple[str, str]]:
     start = git("merge-base", base, head).strip()
-    yield from added_lines(git("diff", "--no-ext-diff", "--no-color", "-U0", start, head))
-    yield from path_names(git("diff", "--name-only", "-z", "--diff-filter=ACMR", start, head))
-    for record in filter(None, git("log", "--format=%H%x00%B%x1e", f"{start}..{head}").split("\x1e")):
-        sha, _, message = record.strip("\n").partition("\0")
-        yield from message_lines(f"commit {sha[:12]}", message)
+    for sha in git("rev-list", "--reverse", f"{start}..{head}").split():
+        label = f"commit {sha[:12]}"
+        yield from added_lines(git(*_DIFF, f"{sha}^", sha), f"{label} ")
+        yield from path_names(git("diff", "--name-only", "-z", "--diff-filter=ACMR", f"{sha}^", sha), f"{label} ")
+        yield from message_lines(label, git("log", "-1", "--format=%B", sha))
 
 
 def _repository_roots() -> list[Path]:

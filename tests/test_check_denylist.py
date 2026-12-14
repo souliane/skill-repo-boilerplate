@@ -81,6 +81,15 @@ class TestStaged:
         stage(repo, "notes.md", "nothing listed\n")
         assert hook.main([]) == 0
 
+    def test_an_added_line_that_looks_like_a_file_header_is_still_scanned(self, repo: Path) -> None:
+        stage(repo, "notes.md", f"++ {TERM}\n")
+        assert hook.main([]) == 1
+
+    def test_attributes_cannot_hide_a_file_as_binary(self, repo: Path) -> None:
+        stage(repo, ".gitattributes", "*.md binary\n")
+        stage(repo, "notes.md", f"{TERM}\n")
+        assert hook.main([]) == 1
+
     def test_a_hit_inside_an_exception_passes(self, repo: Path) -> None:
         stage(repo, "notes.md", f"see docs/{TERM}.md\n")
         assert hook.main([]) == 0
@@ -104,6 +113,14 @@ class TestRange:
         monkeypatch.setenv("PRE_COMMIT_FROM_REF", base)
         monkeypatch.setenv("PRE_COMMIT_TO_REF", "HEAD")
         assert hook.main([]) == 1
+
+    def test_text_added_then_removed_inside_the_range_is_found(self, repo: Path) -> None:
+        base = git(repo, "rev-parse", "HEAD").strip()
+        stage(repo, "a.md", f"{TERM}\n")
+        git(repo, "commit", "-q", "-m", "add")
+        stage(repo, "a.md", "clean\n")
+        git(repo, "commit", "-q", "-m", "remove")
+        assert hook.main(["--range", base, "HEAD"]) == 1
 
     def test_a_clean_range_passes(self, repo: Path) -> None:
         base = git(repo, "rev-parse", "HEAD").strip()
