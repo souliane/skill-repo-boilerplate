@@ -19,7 +19,9 @@ What is scanned:
 - by default, the staged added lines and path names (pre-commit);
 - under ``prek run --from-ref BASE --to-ref HEAD`` (or ``--range BASE HEAD``), each commit of that range on its own,
     so text added and removed again inside the range is still found: its added lines, path names and message (CI);
-- with ``--message FILE``, a commit message file (commit-msg).
+- with ``--message FILE``, a commit message file (commit-msg);
+- with ``--ci``, the commits since the run's base: the event's base commit when it exists, else where HEAD left the
+    default branch, else HEAD's parent; never the whole history. ``.github/actions/denylist-scan`` runs this mode.
 
 Diffs are read with ``--text --no-textconv``, so repository attributes cannot hide content as binary or rewrite it.
 
@@ -162,16 +164,26 @@ def range_texts(base: str, head: str) -> Iterator[tuple[str, str]]:
         yield from message_lines(label, git("log", "-1", "--format=%B", sha))
 
 
+def _git_output(*args: str) -> str | None:
+    probe = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return probe.stdout.strip() if probe.returncode == 0 else None
+
+
+def ci_base(event_base: str, default_branch: str) -> str:
+    if event_base.strip("0") and _git_output("cat-file", "-e", f"{event_base}^{{commit}}") is not None:
+        return event_base
+    head = _git_output("rev-parse", "HEAD") or "HEAD"
+    fork_point = _git_output("merge-base", f"origin/{default_branch}", "HEAD") if default_branch else None
+    if fork_point and fork_point != head:
+        return fork_point
+    return _git_output("rev-parse", "HEAD~1") or head
+
+
 def _repository_roots() -> list[Path]:
-    probe = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if probe.returncode != 0:
+    probe = _git_output("rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir")
+    if probe is None:
         return []
-    top, common = probe.stdout.splitlines()
+    top, common = probe.splitlines()
     return [Path(top).resolve(), Path(common).parent.resolve()]
 
 
@@ -212,7 +224,21 @@ def _report(findings: list[Finding]) -> int:
     return 1
 
 
+def _without_list(args: argparse.Namespace) -> int:
+    if args.ci and os.environ.get("DENYLIST_WITHHELD"):
+        print("deny-list: GitHub withholds the secret on this run, nothing checked")
+        return 0
+    if args.ci or args.require_list:
+        print(f"deny-list: no list, and this run requires one ({PATH_SETTING} is unset)", file=sys.stderr)
+        return 1
+    print(f"deny-list: no list ({PATH_SETTING} is unset and {DEFAULT_PATH} is absent), nothing checked")
+    return 0
+
+
 def _texts(args: argparse.Namespace) -> Iterator[tuple[str, str]]:
+    if args.ci:
+        base = ci_base(os.environ.get("DENYLIST_EVENT_BASE", ""), os.environ.get("DENYLIST_DEFAULT_BRANCH", ""))
+        return range_texts(base, "HEAD")
     if args.message:
         return message_file_texts(args.message)
     if args.range:
@@ -228,6 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--message", type=Path, help="a commit message file")
     mode.add_argument("--range", nargs=2, metavar=("BASE", "HEAD"), help="added lines, paths and messages")
+    mode.add_argument("--ci", action="store_true", help="CI: the commits since the run's base")
     mode.add_argument("--store", metavar="LIST", help=f"validate a list and store it as the {STORED_LIST_NAME} secret")
     parser.add_argument("--repo", action="append", default=[], help="with --store: OWNER/NAME, repeatable")
     parser.add_argument("--require-list", action="store_true", help="a missing list fails instead of passing")
@@ -235,11 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     configured = "" if args.store else configured_list()
     if not args.store and not configured:
-        if args.require_list:
-            print(f"deny-list: no list, and this run requires one ({PATH_SETTING} is unset)", file=sys.stderr)
-            return 1
-        print(f"deny-list: no list ({PATH_SETTING} is unset and {DEFAULT_PATH} is absent), nothing checked")
-        return 0
+        return _without_list(args)
     try:
         if args.store:
             return store(args.store, args.repo)

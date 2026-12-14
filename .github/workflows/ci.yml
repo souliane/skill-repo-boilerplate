@@ -18,25 +18,10 @@ jobs:
         with:
           python-version: "3.15"
       - run: uv sync
-      # The deny-list lives outside the repo; CI reads it from the DENYLIST secret,
-      # filled by `scripts/check_denylist.py --store`. GitHub withholds secrets from
-      # fork and Dependabot pull requests, so those runs pass with a note; anywhere
-      # else a missing secret fails, because a gate that silently checks nothing is
-      # worse than none.
-      - name: Deny-list scan
-        env:
-          DENYLIST: ${{ secrets.DENYLIST }}
-          WITHHELD: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && 'yes' || '' }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -z "$DENYLIST" ]; then
-            if [ -n "$WITHHELD" ]; then echo "deny-list: GitHub withholds the secret on this run, nothing checked"; exit 0; fi
-            echo "deny-list: the DENYLIST secret is missing; run scripts/check_denylist.py --store" >&2
-            exit 1
-          fi
-          case "$BASE" in ""|0000000000000000000000000000000000000000) BASE=$(git rev-list --max-parents=0 HEAD | tail -1) ;; esac
-          printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/denylist.tsv"
-          DENYLIST_PATH="$RUNNER_TEMP/denylist.tsv" uvx prek@0.4.11 run banned-terms --from-ref "$BASE" --to-ref HEAD
+      # One home for the scan: .github/actions/denylist-scan (other repos use it by SHA).
+      - uses: ./.github/actions/denylist-scan
+        with:
+          denylist: ${{ secrets.DENYLIST }}
       - uses: j178/prek-action@v3.1.2
 
   test:

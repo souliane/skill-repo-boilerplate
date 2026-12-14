@@ -30,7 +30,13 @@ def git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    for name in ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", hook.PATH_SETTING):
+    for name in (
+        "PRE_COMMIT_FROM_REF",
+        "PRE_COMMIT_TO_REF",
+        hook.PATH_SETTING,
+        "DENYLIST_EVENT_BASE",
+        "DENYLIST_WITHHELD",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return monkeypatch
@@ -237,3 +243,58 @@ class TestStore:
         listed.write_text("client\tbroken\n", encoding="utf-8")
         assert hook.main(["--store", str(listed)]) == 2
         assert not gh_log.exists()
+
+
+class TestCi:
+    def commit(self, repo: Path, text: str) -> str:
+        stage(repo, "a.md", text)
+        git(repo, "commit", "-q", "-m", "change")
+        return git(repo, "rev-parse", "HEAD").strip()
+
+    def test_the_event_base_is_used_when_it_exists(self, repo: Path) -> None:
+        base = git(repo, "rev-parse", "HEAD").strip()
+        self.commit(repo, "one\n")
+        assert hook.ci_base(base, "main") == base
+
+    def test_a_new_branch_push_scans_from_where_it_left_the_default_branch(self, repo: Path) -> None:
+        fork_point = git(repo, "rev-parse", "HEAD").strip()
+        git(repo, "update-ref", "refs/remotes/origin/main", fork_point)
+        self.commit(repo, "one\n")
+        self.commit(repo, "two\n")
+        assert hook.ci_base("0" * 40, "main") == fork_point
+
+    def test_an_unreachable_base_after_a_force_push_falls_back(self, repo: Path) -> None:
+        fork_point = git(repo, "rev-parse", "HEAD").strip()
+        git(repo, "update-ref", "refs/remotes/origin/main", fork_point)
+        self.commit(repo, "one\n")
+        assert hook.ci_base("1" * 40, "main") == fork_point
+
+    def test_on_the_default_branch_itself_only_the_last_commit_is_scanned(self, repo: Path) -> None:
+        parent = git(repo, "rev-parse", "HEAD").strip()
+        head = self.commit(repo, "one\n")
+        git(repo, "update-ref", "refs/remotes/origin/main", head)
+        assert hook.ci_base("", "main") == parent
+
+    def test_a_single_commit_repository_scans_nothing_older(self, repo: Path) -> None:
+        head = git(repo, "rev-parse", "HEAD").strip()
+        assert hook.ci_base("", "") == head
+
+    @pytest.mark.usefixtures("listed")
+    def test_ci_mode_scans_the_commits_since_the_base(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        base = git(repo, "rev-parse", "HEAD").strip()
+        self.commit(repo, f"{TERM}\n")
+        self.commit(repo, "clean\n")
+        monkeypatch.setenv("DENYLIST_EVENT_BASE", base)
+        assert hook.main(["--ci"]) == 1
+
+    @pytest.mark.usefixtures("repo")
+    def test_ci_without_a_list_fails(self) -> None:
+        assert hook.main(["--ci"]) == 1
+
+    @pytest.mark.usefixtures("repo")
+    def test_ci_without_a_list_passes_when_github_withholds_the_secret(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("DENYLIST_WITHHELD", "yes")
+        assert hook.main(["--ci"]) == 0
+        assert "withholds" in capsys.readouterr().out
