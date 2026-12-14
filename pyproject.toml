@@ -138,7 +138,7 @@ run.source = [ "scripts" ]
 run.omit = [
   # Interactive dev-only maintenance CLI; not exercised by the test suite.
   "scripts/bump-pyproject-deps-from-lock-file.py",
-  # Shell hooks, not Python — covered by tests/test_check_banned_terms.py, not coverage.
+  # Claude Code completion hook, a shell script.
   "scripts/hooks/*",
 ]
 run.branch = true

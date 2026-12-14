@@ -61,7 +61,15 @@ their own copy:
 | --- | --- | --- |
 | `update-readme-skills` | Regenerates the README skills table from `SKILL.md` frontmatter | pre-commit |
 | `bump-pyproject-deps-from-lock-file` | Raises every dependency floor in `pyproject.toml` to the version `uv.lock` resolved | manual |
-| `banned-terms` | Fails when a text file contains a term from a list kept outside the repo (`--config PATH`, default `~/.banned-terms`; `--var NAME`, default `BANNED_TERMS`). A missing config file fails the hook (exit 2) | pre-commit |
+| `banned-terms` | Fails when staged added lines or path names match the deny-list kept outside the repo; under `prek run --from-ref BASE --to-ref HEAD` it scans that range's added lines, paths and commit messages (for CI) | pre-commit |
+| `banned-terms-message` | Fails when the commit message matches the deny-list | commit-msg |
+
+The deny-list is a private tab-separated file: one rule per row with a category, the source of its terms and a
+Python regular expression; a category starting with `!` is an exception to that category. The hooks read it from
+`$DENYLIST_PATH`, else `~/.denylist.tsv`; with neither, they pass and say nothing was checked. A finding names the
+place and the category, never the matched text. `scripts/check_denylist.py --store LIST --repo OWNER/NAME ...`
+validates the list and copies it into each repo's `DENYLIST` Actions secret, which the CI step in
+`.github/workflows/ci.yml` reads.
 
 Consume them by SHA:
 
@@ -73,7 +81,7 @@ Consume them by SHA:
       - id: bump-pyproject-deps-from-lock-file
         stages: [manual]
       - id: banned-terms
-        args: [--config, ~/.banned-terms]
+      - id: banned-terms-message
 ```
 
 Run the manual one on demand:

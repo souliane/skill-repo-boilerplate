@@ -7,11 +7,11 @@
 #       - id: update-readme-skills
 #       - id: bump-pyproject-deps-from-lock-file
 #       - id: banned-terms
-#         args: [--config, ~/.banned-terms]  # add --var NAME for another variable
+#       - id: banned-terms-message
 #
 # All entries are `language: script`. The Python ones carry a `uv run --script`
 # shebang with inline dependency metadata, so uv resolves their deps and no
-# packaging layer is needed; banned-terms is plain bash. pre-commit and prek
+# packaging layer is needed. pre-commit and prek
 # run hooks from the consuming repo's root, which is the tree the scripts read
 # and rewrite.
 
@@ -34,7 +34,16 @@
 
 - id: banned-terms
   name: banned-terms
-  description: Fail when a staged text file contains a term from a machine-local list (see the script header).
-  entry: scripts/hooks/check-banned-terms.sh
+  description: Refuse staged lines and paths, or with --from-ref/--to-ref a commit range, that match the deny-list kept outside the repo.
+  entry: scripts/check_denylist.py
   language: script
-  types: [text]
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]
+
+- id: banned-terms-message
+  name: banned-terms (commit message)
+  description: Refuse a commit message that matches the deny-list kept outside the repo.
+  entry: scripts/check_denylist.py --message
+  language: script
+  stages: [commit-msg]
