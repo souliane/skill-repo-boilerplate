@@ -90,6 +90,20 @@ Run the manual one on demand:
 prek run --hook-stage manual --all-files bump-pyproject-deps-from-lock-file
 ```
 
+## Shared CI step: Conventional Commits
+
+`.github/actions/conventional-commits` checks the title of a pull request, which becomes the commit when it is squashed,
+and each of its commits, with the tool of the commit-msg hook. A hook alone can be left out, and it sees no title. Use it
+by SHA in a job that has uv and a checkout with `fetch-depth: 0`, and let the workflow run on `edited` as well:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+# ...
+      - uses: souliane/skill-repo-boilerplate/.github/actions/conventional-commits@<sha>  # <date>
+```
+
 ## Contributing
 
 ```bash

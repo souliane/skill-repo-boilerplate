@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+    # `edited`: a new title is checked too.
+    types: [opened, synchronize, reopened, edited]
 
 jobs:
   lint:
@@ -22,6 +24,8 @@ jobs:
       - uses: ./.github/actions/denylist-scan
         with:
           denylist: ${{ secrets.DENYLIST }}
+      # One home for this, too: .github/actions/conventional-commits.
+      - uses: ./.github/actions/conventional-commits
       - uses: j178/prek-action@v3.1.2
 
   test:
