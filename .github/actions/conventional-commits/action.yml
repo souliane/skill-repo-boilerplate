@@ -1,0 +1,30 @@
+name: Conventional Commits
+description: >-
+  Check the title of a pull request, which becomes the commit when it is squashed, and each of its commits, with the
+  tool of the commit-msg hook: a hook alone can be left out, and it sees no title. Needs uv on the runner and a checkout
+  with fetch-depth 0; the workflow also has to run on `edited`, when only the title changed. Without a pull request
+  there is nothing to check.
+runs:
+  using: composite
+  steps:
+    - if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        TITLE: ${{ github.event.pull_request.title }}
+      run: |
+        # v4.5.0, the same as the hook in .pre-commit-config.yaml (tests/test_ci_conventional_commits.py).
+        tool=git+https://github.com/compilerla/conventional-pre-commit@33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8
+        message="$RUNNER_TEMP/commit-message"
+        failed=0
+        # Strict: the hook lets "fixup! ..." and "Merge ..." pass, here they are refused.
+        check() { uvx --quiet --from "$tool" conventional-pre-commit --strict --verbose "$message" || failed=1; }
+        printf '%s\n' "$TITLE" > "$message"
+        check
+        # What was checked out is the merge of the pull request: its own commits are those of the second parent. On a
+        # line of its own, so that a missing history stops the step.
+        commits=$(git rev-list --no-merges HEAD^1..HEAD^2)
+        for commit in $commits; do
+          git log -1 --format=%B "$commit" > "$message"
+          check
+        done
+        exit "$failed"
