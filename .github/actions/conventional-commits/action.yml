@@ -11,18 +11,18 @@ runs:
       shell: bash
       env:
         TITLE: ${{ github.event.pull_request.title }}
-        BASE: ${{ github.event.pull_request.base.sha }}
-        HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         # v4.5.0, the same as the hook in .pre-commit-config.yaml (tests/test_ci_conventional_commits.py).
         tool=git+https://github.com/compilerla/conventional-pre-commit@33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8
         message="$RUNNER_TEMP/commit-message"
         failed=0
-        check() { uvx --quiet --from "$tool" conventional-pre-commit --verbose "$@" "$message" || failed=1; }
-        # Strict: "fixup! ..." and "Merge ..." may be a commit on the way, but not the one that stays.
+        # Strict: the hook lets "fixup! ..." and "Merge ..." pass, here they are refused.
+        check() { uvx --quiet --from "$tool" conventional-pre-commit --strict --verbose "$message" || failed=1; }
         printf '%s\n' "$TITLE" > "$message"
-        check --strict
-        commits=$(git rev-list --no-merges "$BASE..$HEAD")
+        check
+        # What was checked out is the merge of the pull request: its own commits are those of the second parent. On a
+        # line of its own, so that a missing history stops the step.
+        commits=$(git rev-list --no-merges HEAD^1..HEAD^2)
         for commit in $commits; do
           git log -1 --format=%B "$commit" > "$message"
           check
